@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { X, Search, Filter } from 'lucide-react';
+import { X, Search, Filter, Bookmark, BookmarkCheck } from 'lucide-react';
 
 interface Idea {
   id: string;
@@ -27,6 +27,8 @@ interface DataSource {
   ideas: Idea[];
 }
 
+const BOOKMARKS_KEY = 'ideavault_bookmarks';
+
 export function IdeaVault() {
   const router = useRouter();
   const [allIdeas, setAllIdeas] = useState<Array<Idea & { source: string }>>([]);
@@ -38,6 +40,42 @@ export function IdeaVault() {
   const [availableTags, setAvailableTags] = useState<string[]>([]);
   const [selectedIdea, setSelectedIdea] = useState<(Idea & { source: string }) | null>(null);
   const [showFilters, setShowFilters] = useState(true);
+  const [bookmarkedIds, setBookmarkedIds] = useState<Set<string>>(new Set());
+  const [showBookmarkedOnly, setShowBookmarkedOnly] = useState(false);
+
+  const getBookmarks = (): Idea[] => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const stored = localStorage.getItem(BOOKMARKS_KEY);
+      return stored ? JSON.parse(stored) : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const saveBookmarks = (bookmarks: Idea[]) => {
+    localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(bookmarks));
+  };
+
+  const toggleBookmark = (idea: Idea & { source: string }, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    const bookmarks = getBookmarks();
+    const exists = bookmarks.some((b: Idea) => b.id === idea.id);
+    
+    if (exists) {
+      const filtered = bookmarks.filter((b: Idea) => b.id !== idea.id);
+      saveBookmarks(filtered);
+      setBookmarkedIds(prev => {
+        const next = new Set(prev);
+        next.delete(idea.id);
+        return next;
+      });
+    } else {
+      bookmarks.push(idea);
+      saveBookmarks(bookmarks);
+      setBookmarkedIds(prev => new Set(prev).add(idea.id));
+    }
+  };
 
   const handleCreateRoadmap = (idea: Idea & { source: string }) => {
     const params = new URLSearchParams({
@@ -74,7 +112,10 @@ export function IdeaVault() {
             idea.tags.forEach(tag => tags.add(tag));
           }
         });
-        setAvailableTags(Array.from(tags).sort());
+setAvailableTags(Array.from(tags).sort());
+
+        const bookmarks = getBookmarks();
+        setBookmarkedIds(new Set(bookmarks.map((b: Idea) => b.id)));
 
         setLoading(false);
       } catch (error) {
@@ -86,11 +127,13 @@ export function IdeaVault() {
     loadData();
   }, []);
 
-  // Filter ideas
   useEffect(() => {
     let filtered = [...allIdeas];
 
-    // Filter by source
+    if (showBookmarkedOnly) {
+      filtered = filtered.filter(idea => bookmarkedIds.has(idea.id));
+    }
+
     if (selectedSource !== 'all') {
       filtered = filtered.filter(idea => idea.source === selectedSource);
     }
@@ -113,8 +156,8 @@ export function IdeaVault() {
       );
     }
 
-    setFilteredIdeas(filtered);
-  }, [allIdeas, selectedSource, selectedTags, searchQuery]);
+setFilteredIdeas(filtered);
+  }, [allIdeas, selectedSource, selectedTags, searchQuery, showBookmarkedOnly, bookmarkedIds]);
 
   const toggleTag = (tag: string) => {
     setSelectedTags(prev =>
@@ -138,7 +181,7 @@ export function IdeaVault() {
   return (
     <div className="space-y-6">
       {/* Filter Toggle Button and Search */}
-      <div className="space-y-4">
+<div className="space-y-4">
         <div className="flex items-center gap-4">
           <button
             onClick={() => setShowFilters(!showFilters)}
@@ -146,6 +189,17 @@ export function IdeaVault() {
           >
             <Filter className="w-5 h-5" />
             {showFilters ? 'Hide Filters' : 'Show Filters'}
+          </button>
+          <button
+            onClick={() => setShowBookmarkedOnly(!showBookmarkedOnly)}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-lg border font-medium transition-colors ${
+              showBookmarkedOnly
+                ? 'bg-yellow-500/20 text-yellow-400 border-yellow-500/50'
+                : 'bg-[#0c0c14] text-gray-300 border-gray-500/20 hover:border-yellow-500/30'
+            }`}
+          >
+            {showBookmarkedOnly ? <BookmarkCheck className="w-5 h-5" /> : <Bookmark className="w-5 h-5" />}
+            {showBookmarkedOnly ? 'All Ideas' : 'Saved'}
           </button>
         </div>
 
@@ -216,10 +270,15 @@ export function IdeaVault() {
           </div>
 
           {/* Filter Summary */}
-          <div className="pt-4 border-t border-gray-500/20">
+<div className="pt-4 border-t border-gray-500/20">
             <p className="text-sm text-gray-400">
               Showing <span className="text-green-400 font-semibold">{filteredIdeas.length}</span> of{' '}
               <span className="text-green-400 font-semibold">{allIdeas.length}</span> ideas
+              {bookmarkedIds.size > 0 && (
+                <span className="ml-2 text-yellow-400">
+                  (<span className="font-semibold">{bookmarkedIds.size}</span> saved)
+                </span>
+              )}
             </p>
           </div>
         </div>
@@ -236,12 +295,21 @@ export function IdeaVault() {
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
           {filteredIdeas.map(idea => (
-            <div
+<div
               key={idea.id}
               onClick={() => setSelectedIdea(idea)}
-              className="glass-card rounded-xl p-4 hover:border-green-500/50 transition-all hover:shadow-lg hover:shadow-green-500/20 cursor-pointer flex flex-col justify-between aspect-square overflow-hidden"
+              className="glass-card rounded-xl p-4 hover:border-green-500/50 transition-all hover:shadow-lg hover:shadow-green-500/20 cursor-pointer flex flex-col justify-between aspect-square overflow-hidden relative group"
             >
-              {/* Header with Source Badge */}
+              <button
+                onClick={(e) => toggleBookmark(idea, e)}
+                className="absolute top-3 right-3 p-1.5 rounded-lg bg-[#0c0c14]/80 border border-gray-500/20 opacity-0 group-hover:opacity-100 transition-opacity z-10"
+              >
+                {bookmarkedIds.has(idea.id) ? (
+                  <BookmarkCheck className="w-4 h-4 text-yellow-400" />
+                ) : (
+                  <Bookmark className="w-4 h-4 text-gray-400 hover:text-yellow-400" />
+                )}
+              </button>
               <div className="space-y-2 flex-1">
                 <div className="flex items-start justify-between gap-2">
                   <h3 className="text-sm font-bold text-white line-clamp-2 flex-1">{idea.title}</h3>
@@ -327,12 +395,23 @@ export function IdeaVault() {
 
             {/* Modal Content */}
             <div className="px-8 py-6 space-y-6">
-              <div className="flex flex-wrap gap-3">
+<div className="flex flex-wrap gap-3">
                 <button
                   onClick={() => handleCreateRoadmap(selectedIdea)}
                   className="px-5 py-2.5 bg-green-500/20 text-green-300 border border-green-500/50 rounded-lg font-semibold hover:bg-green-500/30 transition-colors"
                 >
                   Create Roadmap
+                </button>
+                <button
+                  onClick={(e) => toggleBookmark(selectedIdea, e)}
+                  className={`flex items-center gap-2 px-5 py-2.5 rounded-lg border font-semibold transition-colors ${
+                    bookmarkedIds.has(selectedIdea.id)
+                      ? 'bg-yellow-500/20 text-yellow-300 border-yellow-500/50'
+                      : 'bg-[#0c0c14] text-gray-300 border-gray-500/20 hover:border-yellow-500/30'
+                  }`}
+                >
+                  {bookmarkedIds.has(selectedIdea.id) ? <BookmarkCheck className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />}
+                  {bookmarkedIds.has(selectedIdea.id) ? 'Saved' : 'Save Idea'}
                 </button>
               </div>
               {/* Problem */}

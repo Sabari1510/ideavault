@@ -76,6 +76,23 @@ export interface UserProfile {
   team_size: string;
 }
 
+// Extended context passed alongside the idea for more accurate roadmap generation
+export interface ProjectContext {
+  domain?: string;
+  interest?: string;
+  source_platform?: string;
+  section?: string;           // 'student' | 'startup' from IdeaVault
+  idea_tags?: string[];       // e.g. ['hackathon-ready', 'portfolio-worthy']
+  idea_skill_level?: string;  // skill_level from the IdeaVault idea itself
+  idea_time_to_build?: string;// e.g. '1_week', '2_weeks' from IdeaVault
+  wow_factor?: number;
+  difficulty_details?: {
+    concepts?: string[];
+    prerequisite?: string;
+  };
+  target_user?: string;
+}
+
 export interface CoreFeature {
   name: string;
   description: string;

@@ -3,21 +3,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { ArrowLeft, Sparkles, Users, Clock, User, Loader2 } from 'lucide-react';
-import { IdeaVaultIdea, UserProfile } from '@/types/idea';
-
-interface RoadmapKanban {
-  title: string;
-  summary: string;
-  tech_stack: string[];
-  day: Array<{ title: string; items: string[] }>;
-  week: Array<{ title: string; items: string[] }>;
-  month: Array<{ title: string; items: string[] }>;
-}
-
-type ViewMode = 'day' | 'week' | 'month';
+import { ArrowLeft, Sparkles, Users, Clock, User, Loader2, Bookmark, BookmarkCheck, Share2 } from 'lucide-react';
+import { IdeaVaultIdea, UserProfile, ProjectRoadmap, ProjectContext } from '@/types/idea';
+import { RoadmapCard } from '@/components/generator/RoadmapCard';
 
 type PageState = 'loading' | 'form' | 'generating' | 'complete' | 'error';
+
+const BOOKMARKS_KEY = 'ideavault_bookmarks';
 
 export default function RoadmapCreatePage() {
   const router = useRouter();
@@ -26,16 +18,12 @@ export default function RoadmapCreatePage() {
   const source = searchParams.get('source');
 
   const [idea, setIdea] = useState<IdeaVaultIdea | null>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [rawIdeaData, setRawIdeaData] = useState<any>(null); // Full JSON data with extra fields
   const [state, setState] = useState<PageState>('loading');
   const [error, setError] = useState('');
-  const [roadmap, setRoadmap] = useState<RoadmapKanban | null>(null);
-  const [viewMode, setViewMode] = useState<ViewMode>('week');
-  const [activeTask, setActiveTask] = useState<{
-    columnTitle: string;
-    task: string;
-    memberIndex: number;
-    view: ViewMode;
-  } | null>(null);
+  const [roadmap, setRoadmap] = useState<ProjectRoadmap | null>(null);
+  const [isBookmarked, setIsBookmarked] = useState(false);
 
   const [skillLevel, setSkillLevel] = useState<UserProfile['skill_level']>('intermediate');
   const [timeAvailable, setTimeAvailable] = useState<UserProfile['time_available']>('2 weeks');
@@ -79,6 +67,9 @@ export default function RoadmapCreatePage() {
         }
 
         setIdea(found);
+        setRawIdeaData(found); // Store the full raw data with extra fields
+        const bookmarks = getBookmarks();
+        setIsBookmarked(bookmarks.some((b: IdeaVaultIdea) => b.id === found.id));
         setState('form');
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load idea.');
@@ -97,6 +88,36 @@ export default function RoadmapCreatePage() {
     setTimeAvailable(`${timeValue} ${timeLabel}`);
   }, [timeUnit, timeValue, timeLabel]);
 
+  const getBookmarks = (): IdeaVaultIdea[] => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const stored = localStorage.getItem(BOOKMARKS_KEY);
+      return stored ? JSON.parse(stored) : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const saveBookmarks = (bookmarks: IdeaVaultIdea[]) => {
+    localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(bookmarks));
+  };
+
+  const toggleBookmark = () => {
+    if (!idea) return;
+    const bookmarks = getBookmarks();
+    const exists = bookmarks.some((b: IdeaVaultIdea) => b.id === idea.id);
+    
+    if (exists) {
+      const filtered = bookmarks.filter((b: IdeaVaultIdea) => b.id !== idea.id);
+      saveBookmarks(filtered);
+      setIsBookmarked(false);
+    } else {
+      bookmarks.push(idea);
+      saveBookmarks(bookmarks);
+      setIsBookmarked(true);
+    }
+  };
+
   const handleGenerate = async (event?: { preventDefault?: () => void }) => {
     event?.preventDefault?.();
     if (!idea) return;
@@ -110,6 +131,19 @@ export default function RoadmapCreatePage() {
       team_size: memberCount === 1 ? 'solo' : `${memberCount} people`,
     };
 
+    // Build rich context from the IdeaVault data for more accurate roadmap generation
+    const projectContext: ProjectContext = {
+      domain: rawIdeaData?.domain,
+      section: rawIdeaData?.section || source || undefined,
+      idea_tags: rawIdeaData?.tags || idea.tags,
+      idea_skill_level: rawIdeaData?.skill_level,
+      idea_time_to_build: rawIdeaData?.time_to_build,
+      wow_factor: rawIdeaData?.wow_factor,
+      difficulty_details: rawIdeaData?.difficulty_details,
+      target_user: rawIdeaData?.target_user || idea.target_user,
+      source_platform: rawIdeaData?.source || idea.source,
+    };
+
     try {
       const response = await fetch('/api/roadmap-gemini', {
         method: 'POST',
@@ -120,6 +154,7 @@ export default function RoadmapCreatePage() {
             source,
           },
           userProfile,
+          projectContext,
         }),
       });
 
@@ -128,7 +163,7 @@ export default function RoadmapCreatePage() {
         throw new Error(data.error || 'Failed to generate roadmap');
       }
 
-      const data: { roadmap: RoadmapKanban } = await response.json();
+      const data: { roadmap: ProjectRoadmap } = await response.json();
       setRoadmap(data.roadmap);
       setState('complete');
     } catch (err) {
@@ -137,80 +172,19 @@ export default function RoadmapCreatePage() {
     }
   };
 
-  const buildColumnsForView = () => {
-    if (!roadmap) return [] as Array<{ title: string; items: string[] }>;
-
-    const baseColumns = roadmap[viewMode] || [];
-    const flatItems = baseColumns.flatMap((column) => column.items || []);
-
-    const targetCount = (() => {
-      if (viewMode === 'day' && timeUnit === 'days') return timeValue;
-      if (viewMode === 'week' && timeUnit === 'weeks') return timeValue;
-      if (viewMode === 'month' && timeUnit === 'months') return timeValue;
-      return baseColumns.length || 1;
-    })();
-
-    const count = Math.max(1, Math.min(targetCount, 12));
-    const unitLabel = viewMode === 'day' ? 'Day' : viewMode === 'week' ? 'Week' : 'Month';
-
-    if (count === baseColumns.length) {
-      return baseColumns.map((column, idx) => ({
-        title: column.title || `${unitLabel} ${idx + 1}`,
-        items: column.items || [],
-      }));
-    }
-
-    const generated = Array.from({ length: count }, (_, idx) => ({
-      title: `${unitLabel} ${idx + 1}`,
-      items: [] as string[],
-    }));
-
-    flatItems.forEach((item, index) => {
-      generated[index % count].items.push(item);
-    });
-
-    return generated;
-  };
-
-  const activeColumns = buildColumnsForView();
-  const safeMemberCount = Math.max(1, Math.min(memberCount, 10));
-  const taskTechStack = roadmap?.tech_stack.length ? roadmap.tech_stack : idea?.rough_tech || [];
-  const fallbackTasks = [
-    'Review work and share feedback',
-    'QA checks and bug sweep',
-    'Write quick notes or docs',
-    'Pair with another member',
-    'Check integration points',
-    'Polish UI/UX details',
-    'Prep demo or walkthrough',
-    'Monitor progress and unblock',
-    'Verify acceptance criteria',
-    'Refactor or clean up code',
-  ];
-
-  const splitTasks = (items: string[], members: number, columnTitle: string) => {
-    const buckets = Array.from({ length: members }, () => [] as string[]);
-    items.forEach((item, index) => {
-      buckets[index % members].push(item);
-    });
-
-    buckets.forEach((bucket, index) => {
-      if (bucket.length === 0) {
-        const fallback = fallbackTasks[index % fallbackTasks.length];
-        bucket.push(`${fallback} (${columnTitle})`);
+  const handleShare = async () => {
+    if (!roadmap) return;
+    const text = `${roadmap.title}\n\n${roadmap.tagline}\n\nTech Stack: ${roadmap.tech_stack.frontend}, ${roadmap.tech_stack.backend}\n\nCore Features:\n${roadmap.core_features.map(f => `- ${f.name} (${f.priority})`).join('\n')}`;
+    
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: roadmap.title, text });
+      } catch {
+        // User cancelled
       }
-    });
-
-    return buckets;
-  };
-
-  const buildTaskDetails = (task: string, techStack: string[]) => {
-    const stackHint = techStack.slice(0, 4).join(', ');
-    return [
-      `Focus: ${task}`,
-      stackHint ? `Suggested stack: ${stackHint}` : 'Suggested stack: define tech choices first',
-      'Output: a working change you can demo or test',
-    ];
+    } else {
+      await navigator.clipboard.writeText(text);
+    }
   };
 
   return (
@@ -269,12 +243,25 @@ export default function RoadmapCreatePage() {
                       {idea.problem || idea.description || idea.concept}
                     </p>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    {idea.rough_tech?.slice(0, 6).map((tech, idx) => (
-                      <span key={idx} className="px-3 py-1 bg-yellow-500/10 text-yellow-300 text-xs rounded border border-yellow-500/30">
-                        {tech}
-                      </span>
-                    ))}
+                  <div className="flex items-center gap-3">
+                    <button
+                      onClick={toggleBookmark}
+                      className={`flex items-center gap-2 px-4 py-2 rounded-lg border transition-colors ${
+                        isBookmarked
+                          ? 'bg-yellow-500/20 text-yellow-300 border-yellow-500/50'
+                          : 'bg-[#0c0c14] text-gray-300 border-gray-500/20 hover:border-yellow-500/30'
+                      }`}
+                    >
+                      {isBookmarked ? <BookmarkCheck className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />}
+                      {isBookmarked ? 'Saved' : 'Save'}
+                    </button>
+                    <div className="flex flex-wrap gap-2">
+                      {idea.rough_tech?.slice(0, 6).map((tech, idx) => (
+                        <span key={idx} className="px-3 py-1 bg-yellow-500/10 text-yellow-300 text-xs rounded border border-yellow-500/30">
+                          {tech}
+                        </span>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -415,122 +402,40 @@ export default function RoadmapCreatePage() {
 
           {roadmap && state === 'complete' && (
             <div className="space-y-6">
-              <div className="glass-card rounded-2xl p-6">
-                <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-                  <div>
-                    <h2 className="text-2xl md:text-3xl font-bold text-white mb-2">{roadmap.title}</h2>
-                    <p className="text-gray-400 max-w-2xl">{roadmap.summary}</p>
-                  </div>
-                  {roadmap.tech_stack.length > 0 && (
-                    <div className="flex flex-wrap gap-2">
-                      {roadmap.tech_stack.slice(0, 6).map((tech, idx) => (
-                        <span key={idx} className="px-3 py-1 bg-yellow-500/10 text-yellow-300 text-xs rounded border border-yellow-500/30">
-                          {tech}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="glass-card rounded-2xl p-4 flex flex-wrap items-center gap-3">
-                <span className="text-sm text-gray-400">View:</span>
-                {(['day', 'week', 'month'] as ViewMode[]).map((mode) => (
+              <div className="flex items-center justify-between">
+                <Link
+                  href="/ideavault"
+                  className="flex items-center gap-2 text-gray-400 hover:text-white transition-colors"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  Back to IdeaVault
+                </Link>
+                <div className="flex items-center gap-3">
                   <button
-                    key={mode}
-                    onClick={() => setViewMode(mode)}
-                    className={`px-4 py-2 rounded-full text-sm font-medium border transition-colors ${
-                      viewMode === mode
-                        ? 'bg-green-500/20 text-green-300 border-green-500/50'
-                        : 'bg-[#0c0c14] text-gray-300 border-gray-500/20 hover:border-green-500/30'
+                    onClick={toggleBookmark}
+                    className={`flex items-center gap-2 px-4 py-2 rounded-lg border transition-colors ${
+                      isBookmarked
+                        ? 'bg-yellow-500/20 text-yellow-300 border-yellow-500/50'
+                        : 'bg-[#0c0c14] text-gray-300 border-gray-500/20 hover:border-yellow-500/30'
                     }`}
                   >
-                    {mode === 'day' ? 'Day-wise' : mode === 'week' ? 'Week-wise' : 'Month-wise'}
+                    {isBookmarked ? <BookmarkCheck className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />}
+                    {isBookmarked ? 'Saved' : 'Save'}
                   </button>
-                ))}
+                  <button
+                    onClick={handleShare}
+                    className="flex items-center gap-2 px-4 py-2 bg-green-500/20 text-green-300 border border-green-500/50 rounded-lg hover:bg-green-500/30 transition-colors"
+                  >
+                    <Share2 className="w-4 h-4" />
+                    Share
+                  </button>
+                </div>
               </div>
-
-              <div className="flex gap-4 overflow-x-auto pb-2">
-                {activeColumns.map((column, idx) => (
-                  <div key={idx} className="glass-card rounded-2xl p-4 min-w-[260px] max-w-[320px] w-full">
-                    <div className="flex items-center justify-between mb-3">
-                      <h3 className="text-lg font-semibold text-white">{column.title}</h3>
-                      <span className="text-xs text-gray-500">{column.items.length} tasks</span>
-                    </div>
-                    <div className="space-y-3">
-                      {splitTasks(column.items, safeMemberCount, column.title).map((items, memberIdx) => (
-                        <div key={memberIdx} className="space-y-2">
-                          <div className="text-xs uppercase tracking-wide text-green-400/70">
-                            Member {memberIdx + 1}
-                          </div>
-                          {items.map((item, itemIdx) => (
-                            <button
-                              key={itemIdx}
-                              type="button"
-                              onClick={() => setActiveTask({
-                                columnTitle: column.title,
-                                task: item,
-                                memberIndex: memberIdx,
-                                view: viewMode,
-                              })}
-                              className="w-full text-left bg-[#0c0c14] border border-gray-700 rounded-lg px-3 py-2 text-sm text-gray-300 hover:border-green-500/40 hover:bg-green-500/5 transition-colors"
-                            >
-                              {item}
-                            </button>
-                          ))}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
+              <RoadmapCard roadmap={roadmap} />
             </div>
           )}
         </div>
       </main>
-
-      {activeTask && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-[#0c0c14] border border-green-500/30 rounded-2xl max-w-xl w-full">
-            <div className="px-6 py-5 border-b border-green-500/20 flex items-start justify-between gap-4">
-              <div>
-                <p className="text-xs text-green-400 uppercase tracking-wide">{activeTask.view} plan</p>
-                <h3 className="text-xl font-semibold text-white">{activeTask.columnTitle}</h3>
-                <p className="text-sm text-gray-400">Member {activeTask.memberIndex + 1}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveTask(null)}
-                className="p-2 hover:bg-green-500/10 rounded-lg transition-colors"
-              >
-                <span className="text-gray-400">Close</span>
-              </button>
-            </div>
-            <div className="px-6 py-5">
-              <p className="text-gray-200 font-medium mb-4">{activeTask.task}</p>
-              <div className="space-y-3">
-                {buildTaskDetails(activeTask.task, taskTechStack).map((line, idx) => (
-                  <div key={idx} className="bg-[#0c0c14] border border-gray-800 rounded-lg px-3 py-2 text-sm text-gray-300">
-                    {line}
-                  </div>
-                ))}
-              </div>
-              {taskTechStack.length > 0 && (
-                <div className="mt-4">
-                  <p className="text-xs text-gray-500 mb-2">Project tech stack</p>
-                  <div className="flex flex-wrap gap-2">
-                    {taskTechStack.map((tech, idx) => (
-                      <span key={idx} className="px-3 py-1 bg-yellow-500/10 text-yellow-300 text-xs rounded border border-yellow-500/30">
-                        {tech}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

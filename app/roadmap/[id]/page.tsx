@@ -3,7 +3,7 @@
 import { useEffect, useState, FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { IdeaState, UserProfile, ProjectRoadmap } from '@/types/idea';
+import { IdeaState, UserProfile, ProjectRoadmap, ProjectContext } from '@/types/idea';
 import { RoadmapCard } from '@/components/generator/RoadmapCard';
 import { Sparkles, ArrowLeft, User, Clock, Users, ChevronDown, Zap, Download, RotateCcw } from 'lucide-react';
 
@@ -12,6 +12,7 @@ type ProfileStep = 'form' | 'loading' | 'complete';
 export default function RoadmapPage() {
   const router = useRouter();
   const [finalIdea, setFinalIdea] = useState<IdeaState | null>(null);
+  const [projectContext, setProjectContext] = useState<ProjectContext>({});
   const [roadmap, setRoadmap] = useState<ProjectRoadmap | null>(null);
   const [step, setStep] = useState<ProfileStep>('form');
   const [error, setError] = useState('');
@@ -34,6 +35,21 @@ export default function RoadmapPage() {
     } else {
       router.push('/pick');
     }
+
+    // Load domain and interest context from the generation step
+    const storedSearchParams = sessionStorage.getItem('searchParams');
+    if (storedSearchParams) {
+      try {
+        const searchParams = JSON.parse(storedSearchParams);
+        setProjectContext(prev => ({
+          ...prev,
+          domain: searchParams.domain,
+          interest: searchParams.interest,
+        }));
+      } catch {
+        // Ignore parse errors for optional context
+      }
+    }
   }, [router]);
 
   const handleGenerateRoadmap = async (e: FormEvent) => {
@@ -50,10 +66,10 @@ export default function RoadmapPage() {
     };
 
     try {
-      const response = await fetch('/api/roadmap', {
+      const response = await fetch('/api/roadmap-gemini', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ finalIdea, userProfile }),
+        body: JSON.stringify({ finalIdea, userProfile, projectContext }),
       });
 
       if (!response.ok) {
